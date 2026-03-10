@@ -1,0 +1,397 @@
+// IssueIQ - AI-Native Issues Management Platform
+// Prisma Schema for Ryan Tax Issues Management
+
+datasource db {
+  provider = "sqlite"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ============================================
+// USERS & ROLES
+// ============================================
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  name          String
+  role          Role     @default(REPORTER)
+  department    String?
+  office        String?
+  practiceArea  String?
+  expertiseTags String?  // JSON array of strings for QA_BP analysts, e.g. '["Property Tax","Income Tax"]'
+  createdAt     DateTime @default(now())
+
+  // Relations
+  reportedIssues  Issue[]        @relation("Reporter")
+  ownedIssues     Issue[]        @relation("Owner")
+  assignments     Assignment[]
+  approvals       Approval[]
+  comments        Comment[]
+  auditLogs       AuditLog[]     @relation("Actor")
+  notifications   Notification[]
+  settings        UserSettings?
+}
+
+enum Role {
+  REPORTER
+  QA_BP
+  QA_VP
+  PRACTICE_LEAD
+  LEGAL
+  AR_FINANCE
+  ISSUES_MANAGEMENT
+  LEADERSHIP
+  ADMIN
+}
+
+// ============================================
+// CORE ISSUE MODEL
+// ============================================
+
+model Issue {
+  id              String      @id @default(cuid())
+  issueNumber     String      @unique // Auto-generated: ISS-2026-0001
+  title           String
+  description     String
+  stage           Stage       @default(INTAKE)
+  status          Status      @default(OPEN)
+  priority        Priority    @default(MEDIUM)
+  riskRating      RiskRating?
+  aiRiskScore     Float?      // 0-100, AI-calculated
+
+  // Classification
+  businessUnit        String? // Service Delivery (US), Service Delivery (Canada), etc.
+  issueType           String? // Calculation Error, Process Failure, etc.
+  rootCauseCategory   String?
+  rootCauseSummary    String? // Free-text RCA documentation
+  primaryIssueCategory String?
+
+  // Financial - Per hackathon requirements section 1.1
+  financialExposure       Float?  // Initial Financial Impact
+  pendingImpact           Float?  // Pending Impact
+  projectedAmount         Float?  // Projected Accrual
+  finalAmount             Float?  // Final Amount
+  financialRemediationType String? // Refund, Credit Memo, Insurance Claim, Settlement, N/A
+  financialStatus         FinancialStatus @default(INITIAL)
+
+  // Relationships
+  clientName      String?
+  engagementId    String?  // Salesforce engagement reference
+  division        String?
+  practiceArea    String?
+  office          String?
+
+  // People
+  reporterId      String
+  reporter        User     @relation("Reporter", fields: [reporterId], references: [id])
+  ownerId         String?
+  owner           User?    @relation("Owner", fields: [ownerId], references: [id])
+
+  // Dates
+  issueDate       DateTime? // When the issue occurred
+  discoveryDate   DateTime? // When it was discovered
+  targetCloseDate DateTime?
+  actualCloseDate DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  // Relations
+  assignments         Assignment[]
+  approvals           Approval[]
+  comments            Comment[]
+  evidence            Evidence[]
+  tasks               RemediationTask[]
+  auditLogs           AuditLog[]
+  notifications       Notification[]
+  sustainabilityTests SustainabilityTest[]
+  stageTransitions    StageTransition[]
+}
+
+enum Stage {
+  INTAKE
+  TRIAGE
+  ANALYZE
+  REMEDIATE
+  SUSTAIN
+  CLOSURE
+  COMPLETE
+}
+
+enum Status {
+  OPEN
+  IN_PROGRESS
+  PENDING_APPROVAL
+  BLOCKED
+  CLOSED
+  COMPLETE
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  VERY_HIGH
+  CRITICAL
+}
+
+enum RiskRating {
+  LOW
+  MODERATE
+  HIGH
+  VERY_HIGH
+}
+
+enum FinancialStatus {
+  INITIAL
+  PENDING
+  PROJECTED
+  FINAL
+}
+
+// ============================================
+// WORKFLOW ASSIGNMENTS
+// ============================================
+
+model Assignment {
+  id          String   @id @default(cuid())
+  issueId     String
+  issue       Issue    @relation(fields: [issueId], references: [id])
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  role        String   // The role this person plays on this issue
+  stage       Stage    // Which stage this assignment is for
+  isActive    Boolean  @default(true)
+  assignedAt  DateTime @default(now())
+
+  @@index([issueId])
+  @@index([userId])
+}
+
+// ============================================
+// APPROVAL CHAIN
+// ============================================
+
+model Approval {
+  id          String         @id @default(cuid())
+  issueId     String
+  issue       Issue          @relation(fields: [issueId], references: [id])
+  approverId  String
+  approver    User           @relation(fields: [approverId], references: [id])
+  stage       Stage
+  type        ApprovalType
+  status      ApprovalStatus @default(PENDING)
+  comments    String?
+  decidedAt   DateTime?
+  createdAt   DateTime       @default(now())
+
+  @@index([issueId])
+  @@index([approverId])
+}
+
+enum ApprovalType {
+  STAGE_GATE
+  FINANCIAL
+  CLOSURE
+  EVIDENCE_REVIEW
+  SUSTAINABILITY
+  LEGAL_REVIEW  // FIX 7: Legal counsel review for remediation stage
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  ESCALATED
+}
+
+// ============================================
+// COMMENTS & ACTIVITY
+// ============================================
+
+model Comment {
+  id        String   @id @default(cuid())
+  issueId   String
+  issue     Issue    @relation(fields: [issueId], references: [id])
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id])
+  content   String
+  isAI      Boolean  @default(false) // AI-generated comments/summaries
+  createdAt DateTime @default(now())
+
+  @@index([issueId])
+}
+
+// ============================================
+// EVIDENCE / ATTACHMENTS
+// ============================================
+
+model Evidence {
+  id          String   @id @default(cuid())
+  issueId     String
+  issue       Issue    @relation(fields: [issueId], references: [id])
+  fileName    String
+  fileType    String
+  filePath    String
+  stage       Stage    // Which stage this evidence supports
+  description String?
+  uploadedAt  DateTime @default(now())
+
+  @@index([issueId])
+}
+
+// ============================================
+// REMEDIATION TASKS
+// ============================================
+
+model RemediationTask {
+  id          String     @id @default(cuid())
+  issueId     String
+  issue       Issue      @relation(fields: [issueId], references: [id])
+  title       String
+  description String?
+  assignee    String?
+  status      TaskStatus @default(TODO)
+  dueDate     DateTime?
+  completedAt DateTime?
+  createdAt   DateTime   @default(now())
+
+  @@index([issueId])
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  BLOCKED
+}
+
+// ============================================
+// SUSTAINABILITY TESTING
+// ============================================
+
+model SustainabilityTest {
+  id          String         @id @default(cuid())
+  issueId     String
+  issue       Issue          @relation(fields: [issueId], references: [id])
+  testPlan    String
+  results     String?
+  status      ApprovalStatus @default(PENDING)
+  testedBy    String?
+  approvedBy  String?
+  createdAt   DateTime       @default(now())
+  completedAt DateTime?
+
+  @@index([issueId])
+}
+
+// ============================================
+// STAGE TRANSITIONS (WORKFLOW HISTORY)
+// ============================================
+
+model StageTransition {
+  id          String   @id @default(cuid())
+  issueId     String
+  issue       Issue    @relation(fields: [issueId], references: [id])
+  fromStage   Stage
+  toStage     Stage
+  triggeredBy String   // userId
+  reason      String?
+  createdAt   DateTime @default(now())
+
+  @@index([issueId])
+}
+
+// ============================================
+// FULL AUDIT LOG
+// ============================================
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  issueId     String?
+  issue       Issue?   @relation(fields: [issueId], references: [id])
+  actorId     String
+  actor       User     @relation("Actor", fields: [actorId], references: [id])
+  action      String   // e.g., "ISSUE_CREATED", "STAGE_ADVANCED", "APPROVAL_GRANTED"
+  entityType  String   // e.g., "Issue", "Approval", "Task"
+  entityId    String
+  details     String?  // JSON string with before/after values
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  @@index([issueId])
+  @@index([actorId])
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+model Notification {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  issueId     String?
+  issue       Issue?   @relation(fields: [issueId], references: [id])
+  type        String   // e.g., "ASSIGNMENT", "APPROVAL_NEEDED", "SLA_BREACH", "ESCALATION"
+  title       String
+  message     String
+  isRead      Boolean  @default(false)
+  priority    String   @default("NORMAL") // NORMAL, URGENT
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+  @@index([issueId])
+}
+
+// ============================================
+// SYSTEM CONFIGURATION
+// ============================================
+
+model SystemConfig {
+  id          String   @id @default(cuid())
+  key         String   @unique // e.g., "practice_areas", "root_cause_categories", "sla_thresholds"
+  value       String   // JSON-encoded value
+  category    String   // "workflow", "finance", "general"
+  description String?
+  updatedAt   DateTime @updatedAt
+  updatedBy   String?  // userId who last updated
+
+  @@index([category])
+}
+
+// ============================================
+// USER SETTINGS (PREFERENCES)
+// ============================================
+
+model UserSettings {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  user               User     @relation(fields: [userId], references: [id])
+
+  // Notification preferences
+  emailEnabled       Boolean  @default(true)
+  pushEnabled        Boolean  @default(true)
+  digestFrequency    String   @default("daily") // realtime, daily, weekly, never
+  newIssueAssigned   Boolean  @default(true)
+  approvalRequired   Boolean  @default(true)
+  stageChanges       Boolean  @default(true)
+  commentAdded       Boolean  @default(true)
+  dueDateReminders   Boolean  @default(true)
+  weeklyReport       Boolean  @default(true)
+  escalations        Boolean  @default(true)
+  teamActivity       Boolean  @default(false)
+
+  // Display preferences
+  theme              String   @default("light") // light, dark, system
+  compactMode        Boolean  @default(false)
+  defaultView        String   @default("list") // list, board, calendar
+  itemsPerPage       Int      @default(25)
+  dateFormat         String   @default("MM/DD/YYYY")
+  timezone           String   @default("America/Chicago")
+
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
